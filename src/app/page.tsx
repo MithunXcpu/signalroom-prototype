@@ -1,65 +1,795 @@
-import Image from "next/image";
+'use client';
 
-export default function Home() {
+import { useState, useEffect, useRef, useCallback } from 'react';
+import YouTube, { YouTubePlayer, YouTubeEvent } from 'react-youtube';
+import {
+  Play,
+  Pause,
+  Quote,
+  TrendingUp,
+  AlertTriangle,
+  CheckCircle,
+  HelpCircle,
+  MessageCircle,
+  Download,
+  Share2,
+  FileText,
+  Copy,
+  Check,
+  X,
+  ChevronRight,
+  Clock,
+  User,
+  Sparkles,
+  BarChart3,
+} from 'lucide-react';
+
+// Types
+interface SignalEvent {
+  id: string;
+  timestamp: number;
+  timestampDisplay: string;
+  type: string;
+  speaker: string;
+  speakerRole: string;
+  title: string;
+  summary: string;
+  transcript: string;
+  confidence: number;
+  sentiment: string;
+  tags: string[];
+}
+
+interface SignalType {
+  label: string;
+  color: string;
+  icon: string;
+}
+
+interface CallMetadata {
+  id: string;
+  title: string;
+  company: string;
+  date: string;
+  duration: string;
+  participants: { name: string; role: string; color: string }[];
+  totalSignals: number;
+  riskScore: number;
+  sentimentScore: number;
+}
+
+interface SignalData {
+  callMetadata: CallMetadata;
+  signalEvents: SignalEvent[];
+  signalTypes: Record<string, SignalType>;
+}
+
+// Icon mapping
+const getSignalIcon = (type: string) => {
+  switch (type) {
+    case 'key_statement': return Quote;
+    case 'forward_looking': return TrendingUp;
+    case 'risk_disclosure': return AlertTriangle;
+    case 'commitment': return CheckCircle;
+    case 'unanswered': return HelpCircle;
+    case 'analyst_question': return MessageCircle;
+    default: return Quote;
+  }
+};
+
+// Format seconds to mm:ss
+const formatTime = (seconds: number): string => {
+  const mins = Math.floor(seconds / 60);
+  const secs = Math.floor(seconds % 60);
+  return `${mins}:${secs.toString().padStart(2, '0')}`;
+};
+
+// SignalRoom Logo Component
+const SignalRoomLogo = ({ size = 'medium' }: { size?: 'small' | 'medium' | 'large' }) => {
+  const sizes = {
+    small: { bar: 6, heights: [14, 20, 17], gap: 2 },
+    medium: { bar: 8, heights: [20, 28, 24], gap: 3 },
+    large: { bar: 12, heights: [28, 40, 34], gap: 4 },
+  };
+  const s = sizes[size];
   return (
-    <div className="flex min-h-screen items-center justify-center bg-zinc-50 font-sans dark:bg-black">
-      <main className="flex min-h-screen w-full max-w-3xl flex-col items-center justify-between py-32 px-16 bg-white dark:bg-black sm:items-start">
-        <Image
-          className="dark:invert"
-          src="/next.svg"
-          alt="Next.js logo"
-          width={100}
-          height={20}
-          priority
-        />
-        <div className="flex flex-col items-center gap-6 text-center sm:items-start sm:text-left">
-          <h1 className="max-w-xs text-3xl font-semibold leading-10 tracking-tight text-black dark:text-zinc-50">
-            To get started, edit the page.tsx file.
-          </h1>
-          <p className="max-w-md text-lg leading-8 text-zinc-600 dark:text-zinc-400">
-            Looking for a starting point or more instructions? Head over to{" "}
-            <a
-              href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Templates
-            </a>{" "}
-            or the{" "}
-            <a
-              href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Learning
-            </a>{" "}
-            center.
-          </p>
+    <div className="flex items-end" style={{ gap: `${s.gap}px` }}>
+      <div style={{ width: `${s.bar}px`, height: `${s.heights[0]}px` }} className="bg-white rounded-sm" />
+      <div style={{ width: `${s.bar}px`, height: `${s.heights[1]}px` }} className="bg-[#3b9ddd] rounded-sm" />
+      <div style={{ width: `${s.bar}px`, height: `${s.heights[2]}px` }} className="bg-white rounded-sm" />
+    </div>
+  );
+};
+
+// Export Modal Component
+const ExportModal = ({
+  isOpen,
+  onClose,
+  selectedEvents,
+  metadata,
+  allEvents
+}: {
+  isOpen: boolean;
+  onClose: () => void;
+  selectedEvents: SignalEvent[];
+  metadata: CallMetadata;
+  allEvents: SignalEvent[];
+}) => {
+  const [copied, setCopied] = useState(false);
+  const [activeTab, setActiveTab] = useState<'json' | 'memo'>('memo');
+
+  if (!isOpen) return null;
+
+  const eventsToExport = selectedEvents.length > 0 ? selectedEvents : allEvents;
+
+  const generateMemo = () => {
+    const keyStatements = eventsToExport.filter(e => e.type === 'key_statement');
+    const risks = eventsToExport.filter(e => e.type === 'risk_disclosure');
+    const commitments = eventsToExport.filter(e => e.type === 'commitment');
+    const forwardLooking = eventsToExport.filter(e => e.type === 'forward_looking');
+    const unanswered = eventsToExport.filter(e => e.type === 'unanswered');
+
+    return `EXECUTIVE MEMO
+================================================================================
+${metadata.title}
+${metadata.company} | ${metadata.date}
+Generated by SignalRoom AI
+================================================================================
+
+SUMMARY
+-------
+Total Signals Analyzed: ${eventsToExport.length}
+Risk Score: ${metadata.riskScore}/100
+Sentiment Score: ${metadata.sentimentScore}/100
+
+KEY HIGHLIGHTS
+--------------
+${keyStatements.map(e => `- ${e.title}: ${e.summary}`).join('\n') || 'No key statements identified.'}
+
+FORWARD-LOOKING STATEMENTS
+--------------------------
+${forwardLooking.map(e => `- ${e.title}: ${e.summary}`).join('\n') || 'No forward-looking statements identified.'}
+
+COMMITMENTS MADE
+----------------
+${commitments.map(e => `- ${e.title}: ${e.summary}`).join('\n') || 'No commitments identified.'}
+
+RISK DISCLOSURES
+----------------
+${risks.map(e => `- ${e.title}: ${e.summary}`).join('\n') || 'No risk disclosures identified.'}
+
+UNANSWERED QUESTIONS
+--------------------
+${unanswered.map(e => `- ${e.title}: ${e.summary}`).join('\n') || 'All questions were addressed.'}
+
+================================================================================
+This memo was automatically generated by SignalRoom AI Intelligence Platform.
+For detailed analysis, refer to the full call replay with intelligence overlays.
+================================================================================`;
+  };
+
+  const jsonExport = JSON.stringify({
+    metadata: {
+      exportDate: new Date().toISOString(),
+      callId: metadata.id,
+      callTitle: metadata.title,
+      company: metadata.company,
+      date: metadata.date,
+      totalEventsExported: eventsToExport.length
+    },
+    events: eventsToExport
+  }, null, 2);
+
+  const handleCopy = (content: string) => {
+    navigator.clipboard.writeText(content);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 2000);
+  };
+
+  const handleDownload = (content: string, filename: string) => {
+    const blob = new Blob([content], { type: 'text/plain' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  };
+
+  return (
+    <div className="fixed inset-0 bg-black/80 flex items-center justify-center z-50 p-4">
+      <div className="bg-[#111] border border-[#222] rounded-2xl w-full max-w-3xl max-h-[80vh] flex flex-col">
+        {/* Header */}
+        <div className="flex items-center justify-between p-6 border-b border-[#222]">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 bg-[#3b9ddd]/20 rounded-lg flex items-center justify-center">
+              <FileText size={20} className="text-[#3b9ddd]" />
+            </div>
+            <div>
+              <h2 className="text-lg font-semibold text-white">Export Intelligence</h2>
+              <p className="text-sm text-gray-400">
+                {selectedEvents.length > 0
+                  ? `${selectedEvents.length} events selected`
+                  : `All ${allEvents.length} events`}
+              </p>
+            </div>
+          </div>
+          <button onClick={onClose} className="p-2 hover:bg-[#222] rounded-lg transition-colors">
+            <X size={20} className="text-gray-400" />
+          </button>
         </div>
-        <div className="flex flex-col gap-4 text-base font-medium sm:flex-row">
-          <a
-            className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-foreground px-5 text-background transition-colors hover:bg-[#383838] dark:hover:bg-[#ccc] md:w-[158px]"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
+
+        {/* Tabs */}
+        <div className="flex border-b border-[#222]">
+          <button
+            onClick={() => setActiveTab('memo')}
+            className={`flex-1 py-3 text-sm font-medium transition-colors ${
+              activeTab === 'memo'
+                ? 'text-[#3b9ddd] border-b-2 border-[#3b9ddd]'
+                : 'text-gray-400 hover:text-white'
+            }`}
           >
-            <Image
-              className="dark:invert"
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={16}
-              height={16}
-            />
-            Deploy Now
-          </a>
-          <a
-            className="flex h-12 w-full items-center justify-center rounded-full border border-solid border-black/[.08] px-5 transition-colors hover:border-transparent hover:bg-black/[.04] dark:border-white/[.145] dark:hover:bg-[#1a1a1a] md:w-[158px]"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
+            Executive Memo
+          </button>
+          <button
+            onClick={() => setActiveTab('json')}
+            className={`flex-1 py-3 text-sm font-medium transition-colors ${
+              activeTab === 'json'
+                ? 'text-[#3b9ddd] border-b-2 border-[#3b9ddd]'
+                : 'text-gray-400 hover:text-white'
+            }`}
           >
-            Documentation
-          </a>
+            JSON Export
+          </button>
         </div>
-      </main>
+
+        {/* Content */}
+        <div className="flex-1 overflow-auto p-6">
+          <pre className="bg-[#0a0a0a] rounded-lg p-4 text-sm text-gray-300 font-mono whitespace-pre-wrap overflow-x-auto">
+            {activeTab === 'memo' ? generateMemo() : jsonExport}
+          </pre>
+        </div>
+
+        {/* Actions */}
+        <div className="flex items-center gap-3 p-6 border-t border-[#222]">
+          <button
+            onClick={() => handleCopy(activeTab === 'memo' ? generateMemo() : jsonExport)}
+            className="flex items-center gap-2 px-4 py-2 bg-[#222] hover:bg-[#333] rounded-lg text-sm font-medium transition-colors"
+          >
+            {copied ? <Check size={16} className="text-green-500" /> : <Copy size={16} />}
+            {copied ? 'Copied!' : 'Copy'}
+          </button>
+          <button
+            onClick={() => handleDownload(
+              activeTab === 'memo' ? generateMemo() : jsonExport,
+              activeTab === 'memo'
+                ? `${metadata.company}-memo-${metadata.date}.txt`
+                : `${metadata.company}-signals-${metadata.date}.json`
+            )}
+            className="flex items-center gap-2 px-4 py-2 bg-[#3b9ddd] hover:bg-[#5bb5f5] rounded-lg text-sm font-medium transition-colors"
+          >
+            <Download size={16} />
+            Download
+          </button>
+          <button
+            onClick={() => {
+              const shareUrl = `${window.location.origin}?shared=true`;
+              navigator.clipboard.writeText(shareUrl);
+              alert('Shareable link copied to clipboard!');
+            }}
+            className="flex items-center gap-2 px-4 py-2 bg-[#222] hover:bg-[#333] rounded-lg text-sm font-medium transition-colors ml-auto"
+          >
+            <Share2 size={16} />
+            Share Link
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+// Main Page Component
+export default function SignalRoomPage() {
+  const [signalData, setSignalData] = useState<SignalData | null>(null);
+  const [selectedSignal, setSelectedSignal] = useState<SignalEvent | null>(null);
+  const [selectedEvents, setSelectedEvents] = useState<SignalEvent[]>([]);
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [currentTime, setCurrentTime] = useState(0);
+  const [duration, setDuration] = useState(0);
+  const [showExportModal, setShowExportModal] = useState(false);
+  const [filterType, setFilterType] = useState<string>('all');
+  const playerRef = useRef<YouTubePlayer | null>(null);
+  const timeUpdateInterval = useRef<NodeJS.Timeout | null>(null);
+
+  // Load signal data
+  useEffect(() => {
+    fetch('/data/signal-events.json')
+      .then(res => res.json())
+      .then(data => {
+        setSignalData(data);
+        if (data.signalEvents.length > 0) {
+          setSelectedSignal(data.signalEvents[0]);
+        }
+      })
+      .catch(err => console.error('Failed to load signal data:', err));
+  }, []);
+
+  // YouTube player options
+  const youtubeOpts = {
+    height: '100%',
+    width: '100%',
+    playerVars: {
+      autoplay: 0,
+      controls: 1,
+      modestbranding: 1,
+      rel: 0,
+      enablejsapi: 1,
+    },
+  };
+
+  const onPlayerReady = (event: YouTubeEvent) => {
+    playerRef.current = event.target;
+    setDuration(event.target.getDuration());
+  };
+
+  const onPlayerStateChange = (event: YouTubeEvent) => {
+    const state = event.data;
+    setIsPlaying(state === 1); // 1 = playing
+
+    if (state === 1) {
+      // Start tracking time
+      timeUpdateInterval.current = setInterval(() => {
+        if (playerRef.current) {
+          setCurrentTime(playerRef.current.getCurrentTime());
+        }
+      }, 500);
+    } else {
+      // Stop tracking
+      if (timeUpdateInterval.current) {
+        clearInterval(timeUpdateInterval.current);
+      }
+    }
+  };
+
+  const seekTo = useCallback((seconds: number) => {
+    if (playerRef.current) {
+      playerRef.current.seekTo(seconds, true);
+      setCurrentTime(seconds);
+    }
+  }, []);
+
+  const handleMarkerClick = (event: SignalEvent) => {
+    setSelectedSignal(event);
+    seekTo(event.timestamp);
+  };
+
+  const toggleEventSelection = (event: SignalEvent) => {
+    setSelectedEvents(prev => {
+      const isSelected = prev.some(e => e.id === event.id);
+      if (isSelected) {
+        return prev.filter(e => e.id !== event.id);
+      } else {
+        return [...prev, event];
+      }
+    });
+  };
+
+  const filteredEvents = signalData?.signalEvents.filter(
+    event => filterType === 'all' || event.type === filterType
+  ) || [];
+
+  // Calculate timeline position
+  const getTimelinePosition = (timestamp: number) => {
+    if (duration === 0) return 0;
+    // For demo purposes, use a fixed max duration of 750 seconds (12:30)
+    const maxDuration = 750;
+    return (timestamp / maxDuration) * 100;
+  };
+
+  if (!signalData) {
+    return (
+      <div className="min-h-screen bg-black flex items-center justify-center">
+        <div className="flex items-center gap-3">
+          <SignalRoomLogo size="large" />
+          <span className="text-2xl font-bold text-white">Loading...</span>
+        </div>
+      </div>
+    );
+  }
+
+  const { callMetadata, signalEvents, signalTypes } = signalData;
+
+  return (
+    <div className="min-h-screen bg-black">
+      {/* Header */}
+      <header className="border-b border-[#222] bg-[#0a0a0a]">
+        <div className="max-w-[1800px] mx-auto px-6 py-4 flex items-center justify-between">
+          <div className="flex items-center gap-4">
+            <SignalRoomLogo size="medium" />
+            <div className="h-8 w-px bg-[#222]" />
+            <div>
+              <h1 className="text-lg font-semibold text-white">Call Replay with Intelligence</h1>
+              <p className="text-sm text-gray-400">AI-powered call analysis</p>
+            </div>
+          </div>
+          <div className="flex items-center gap-3">
+            <button
+              onClick={() => setShowExportModal(true)}
+              className="flex items-center gap-2 px-4 py-2 bg-[#3b9ddd] hover:bg-[#5bb5f5] rounded-lg text-sm font-medium transition-colors"
+            >
+              <Download size={16} />
+              Export
+            </button>
+          </div>
+        </div>
+      </header>
+
+      {/* Main Content */}
+      <div className="max-w-[1800px] mx-auto p-6">
+        {/* Call Info Banner */}
+        <div className="bg-[#111] border border-[#222] rounded-xl p-4 mb-6 flex items-center justify-between">
+          <div className="flex items-center gap-6">
+            <div>
+              <h2 className="text-xl font-semibold text-white">{callMetadata.title}</h2>
+              <p className="text-sm text-gray-400">{callMetadata.company} | {callMetadata.date}</p>
+            </div>
+            <div className="h-10 w-px bg-[#222]" />
+            <div className="flex items-center gap-4">
+              {callMetadata.participants.slice(0, 3).map((p, i) => (
+                <div key={i} className="flex items-center gap-2">
+                  <div
+                    className="w-8 h-8 rounded-full flex items-center justify-center text-xs font-semibold"
+                    style={{ backgroundColor: `${p.color}30`, color: p.color }}
+                  >
+                    {p.name.split(' ').map(n => n[0]).join('')}
+                  </div>
+                  <div>
+                    <p className="text-sm font-medium text-white">{p.name}</p>
+                    <p className="text-xs text-gray-400">{p.role}</p>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+          <div className="flex items-center gap-6">
+            <div className="text-center">
+              <p className="text-2xl font-bold text-[#3b9ddd]">{callMetadata.totalSignals}</p>
+              <p className="text-xs text-gray-400">Signals</p>
+            </div>
+            <div className="text-center">
+              <p className="text-2xl font-bold text-[#22c55e]">{callMetadata.sentimentScore}</p>
+              <p className="text-xs text-gray-400">Sentiment</p>
+            </div>
+            <div className="text-center">
+              <p className="text-2xl font-bold text-[#f59e0b]">{callMetadata.riskScore}</p>
+              <p className="text-xs text-gray-400">Risk Score</p>
+            </div>
+          </div>
+        </div>
+
+        {/* Main Grid */}
+        <div className="grid grid-cols-12 gap-6">
+          {/* Video Player & Timeline */}
+          <div className="col-span-8">
+            {/* Video Player */}
+            <div className="bg-[#111] border border-[#222] rounded-xl overflow-hidden mb-4">
+              <div className="video-container">
+                <YouTube
+                  videoId="zuennolCesw"
+                  opts={youtubeOpts}
+                  onReady={onPlayerReady}
+                  onStateChange={onPlayerStateChange}
+                />
+              </div>
+            </div>
+
+            {/* Timeline */}
+            <div className="bg-[#111] border border-[#222] rounded-xl p-4">
+              <div className="flex items-center justify-between mb-4">
+                <h3 className="text-sm font-semibold text-white flex items-center gap-2">
+                  <Sparkles size={16} className="text-[#3b9ddd]" />
+                  Signal Timeline
+                </h3>
+                <div className="flex items-center gap-2">
+                  <span className="text-xs text-gray-400">{formatTime(currentTime)}</span>
+                  <span className="text-xs text-gray-500">/</span>
+                  <span className="text-xs text-gray-400">{callMetadata.duration}</span>
+                </div>
+              </div>
+
+              {/* Timeline Track */}
+              <div className="relative h-16 bg-[#0a0a0a] rounded-lg overflow-hidden">
+                {/* Progress Bar */}
+                <div
+                  className="absolute top-0 left-0 h-full bg-[#3b9ddd]/10 transition-all duration-300"
+                  style={{ width: `${getTimelinePosition(currentTime)}%` }}
+                />
+
+                {/* Playhead */}
+                <div
+                  className="absolute top-0 h-full w-0.5 bg-[#3b9ddd] z-20 transition-all duration-300"
+                  style={{ left: `${getTimelinePosition(currentTime)}%` }}
+                />
+
+                {/* Signal Markers */}
+                {filteredEvents.map((event) => {
+                  const SignalIcon = getSignalIcon(event.type);
+                  const typeInfo = signalTypes[event.type];
+                  return (
+                    <button
+                      key={event.id}
+                      onClick={() => handleMarkerClick(event)}
+                      className={`timeline-marker absolute top-1/2 -translate-y-1/2 w-8 h-8 rounded-full flex items-center justify-center cursor-pointer transition-all hover:scale-125 z-10 ${
+                        selectedSignal?.id === event.id ? 'ring-2 ring-white scale-125' : ''
+                      }`}
+                      style={{
+                        left: `${getTimelinePosition(event.timestamp)}%`,
+                        backgroundColor: `${typeInfo?.color}30`,
+                        transform: 'translateX(-50%) translateY(-50%)'
+                      }}
+                      title={event.title}
+                    >
+                      <SignalIcon size={14} style={{ color: typeInfo?.color }} />
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Legend */}
+              <div className="flex items-center gap-4 mt-4 flex-wrap">
+                {Object.entries(signalTypes).map(([key, type]) => {
+                  const Icon = getSignalIcon(key);
+                  return (
+                    <button
+                      key={key}
+                      onClick={() => setFilterType(filterType === key ? 'all' : key)}
+                      className={`flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-medium transition-all ${
+                        filterType === key || filterType === 'all'
+                          ? 'opacity-100'
+                          : 'opacity-40'
+                      }`}
+                      style={{
+                        backgroundColor: `${type.color}20`,
+                        color: type.color
+                      }}
+                    >
+                      <Icon size={12} />
+                      {type.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Events List */}
+            <div className="bg-[#111] border border-[#222] rounded-xl p-4 mt-4">
+              <div className="flex items-center justify-between mb-4">
+                <h3 className="text-sm font-semibold text-white flex items-center gap-2">
+                  <BarChart3 size={16} className="text-[#3b9ddd]" />
+                  All Signals ({filteredEvents.length})
+                </h3>
+                {selectedEvents.length > 0 && (
+                  <span className="text-xs text-[#3b9ddd]">
+                    {selectedEvents.length} selected for export
+                  </span>
+                )}
+              </div>
+              <div className="space-y-2 max-h-[300px] overflow-y-auto">
+                {filteredEvents.map((event) => {
+                  const SignalIcon = getSignalIcon(event.type);
+                  const typeInfo = signalTypes[event.type];
+                  const isSelected = selectedEvents.some(e => e.id === event.id);
+                  return (
+                    <div
+                      key={event.id}
+                      className={`flex items-center gap-3 p-3 rounded-lg cursor-pointer transition-all ${
+                        selectedSignal?.id === event.id
+                          ? 'bg-[#3b9ddd]/20 border border-[#3b9ddd]/50'
+                          : 'bg-[#0a0a0a] hover:bg-[#1a1a1a] border border-transparent'
+                      }`}
+                      onClick={() => handleMarkerClick(event)}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={isSelected}
+                        onChange={(e) => {
+                          e.stopPropagation();
+                          toggleEventSelection(event);
+                        }}
+                        onClick={(e) => e.stopPropagation()}
+                        className="w-4 h-4 rounded border-[#333] bg-[#0a0a0a] accent-[#3b9ddd]"
+                      />
+                      <div
+                        className="w-8 h-8 rounded-lg flex items-center justify-center flex-shrink-0"
+                        style={{ backgroundColor: `${typeInfo?.color}20` }}
+                      >
+                        <SignalIcon size={14} style={{ color: typeInfo?.color }} />
+                      </div>
+                      <div className="flex-1 min-w-0">
+                        <p className="text-sm font-medium text-white truncate">{event.title}</p>
+                        <p className="text-xs text-gray-400">{event.speaker} | {event.timestampDisplay}</p>
+                      </div>
+                      <div className="text-right flex-shrink-0">
+                        <p className="text-xs font-medium" style={{ color: typeInfo?.color }}>
+                          {typeInfo?.label}
+                        </p>
+                        <p className="text-xs text-gray-500">{event.confidence}% conf</p>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+
+          {/* Side Panel */}
+          <div className="col-span-4">
+            <div className="bg-[#111] border border-[#222] rounded-xl p-6 sticky top-6">
+              {selectedSignal ? (
+                <div className="signal-card">
+                  {/* Signal Type Badge */}
+                  <div className="flex items-center justify-between mb-4">
+                    <div
+                      className="flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-semibold"
+                      style={{
+                        backgroundColor: `${signalTypes[selectedSignal.type]?.color}20`,
+                        color: signalTypes[selectedSignal.type]?.color
+                      }}
+                    >
+                      {(() => {
+                        const Icon = getSignalIcon(selectedSignal.type);
+                        return <Icon size={14} />;
+                      })()}
+                      {signalTypes[selectedSignal.type]?.label}
+                    </div>
+                    <span className="text-xs text-gray-400">
+                      {selectedSignal.confidence}% confidence
+                    </span>
+                  </div>
+
+                  {/* Title */}
+                  <h2 className="text-xl font-semibold text-white mb-2">
+                    {selectedSignal.title}
+                  </h2>
+
+                  {/* Metadata */}
+                  <div className="flex items-center gap-4 mb-4 text-sm text-gray-400">
+                    <span className="flex items-center gap-1">
+                      <Clock size={14} />
+                      {selectedSignal.timestampDisplay}
+                    </span>
+                    <span className="flex items-center gap-1">
+                      <User size={14} />
+                      {selectedSignal.speaker}
+                    </span>
+                  </div>
+
+                  {/* Summary */}
+                  <div className="mb-6">
+                    <h4 className="text-xs font-semibold text-gray-400 uppercase tracking-wide mb-2">
+                      AI Summary
+                    </h4>
+                    <p className="text-sm text-gray-300 leading-relaxed">
+                      {selectedSignal.summary}
+                    </p>
+                  </div>
+
+                  {/* Transcript */}
+                  <div className="mb-6">
+                    <h4 className="text-xs font-semibold text-gray-400 uppercase tracking-wide mb-2">
+                      Transcript
+                    </h4>
+                    <blockquote className="text-sm text-gray-300 leading-relaxed italic border-l-2 border-[#3b9ddd] pl-4">
+                      &ldquo;{selectedSignal.transcript}&rdquo;
+                    </blockquote>
+                  </div>
+
+                  {/* Speaker Info */}
+                  <div className="mb-6">
+                    <h4 className="text-xs font-semibold text-gray-400 uppercase tracking-wide mb-2">
+                      Speaker
+                    </h4>
+                    <div className="flex items-center gap-3 p-3 bg-[#0a0a0a] rounded-lg">
+                      <div className="w-10 h-10 rounded-full bg-[#3b9ddd]/20 flex items-center justify-center">
+                        <User size={20} className="text-[#3b9ddd]" />
+                      </div>
+                      <div>
+                        <p className="text-sm font-medium text-white">{selectedSignal.speaker}</p>
+                        <p className="text-xs text-gray-400">{selectedSignal.speakerRole}</p>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Tags */}
+                  <div className="mb-6">
+                    <h4 className="text-xs font-semibold text-gray-400 uppercase tracking-wide mb-2">
+                      Topics
+                    </h4>
+                    <div className="flex flex-wrap gap-2">
+                      {selectedSignal.tags.map((tag, i) => (
+                        <span
+                          key={i}
+                          className="px-2 py-1 bg-[#222] rounded text-xs text-gray-300"
+                        >
+                          #{tag}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Confidence Meter */}
+                  <div className="mb-6">
+                    <h4 className="text-xs font-semibold text-gray-400 uppercase tracking-wide mb-2">
+                      AI Confidence
+                    </h4>
+                    <div className="flex items-center gap-3">
+                      <div className="flex-1 h-2 bg-[#222] rounded-full overflow-hidden">
+                        <div
+                          className="h-full rounded-full transition-all duration-500"
+                          style={{
+                            width: `${selectedSignal.confidence}%`,
+                            backgroundColor: selectedSignal.confidence >= 90
+                              ? '#22c55e'
+                              : selectedSignal.confidence >= 80
+                                ? '#3b9ddd'
+                                : '#f59e0b'
+                          }}
+                        />
+                      </div>
+                      <span className="text-sm font-semibold text-white">
+                        {selectedSignal.confidence}%
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Actions */}
+                  <div className="flex gap-2">
+                    <button
+                      onClick={() => seekTo(selectedSignal.timestamp)}
+                      className="flex-1 flex items-center justify-center gap-2 px-4 py-2 bg-[#3b9ddd] hover:bg-[#5bb5f5] rounded-lg text-sm font-medium transition-colors"
+                    >
+                      <Play size={16} />
+                      Jump to Moment
+                    </button>
+                    <button
+                      onClick={() => toggleEventSelection(selectedSignal)}
+                      className={`px-4 py-2 rounded-lg text-sm font-medium transition-colors ${
+                        selectedEvents.some(e => e.id === selectedSignal.id)
+                          ? 'bg-[#22c55e] hover:bg-[#16a34a]'
+                          : 'bg-[#222] hover:bg-[#333]'
+                      }`}
+                    >
+                      {selectedEvents.some(e => e.id === selectedSignal.id) ? (
+                        <Check size={16} />
+                      ) : (
+                        <ChevronRight size={16} />
+                      )}
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="text-center py-12">
+                  <div className="w-16 h-16 bg-[#222] rounded-full flex items-center justify-center mx-auto mb-4">
+                    <Sparkles size={24} className="text-gray-500" />
+                  </div>
+                  <p className="text-gray-400">Select a signal from the timeline to view details</p>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Export Modal */}
+      <ExportModal
+        isOpen={showExportModal}
+        onClose={() => setShowExportModal(false)}
+        selectedEvents={selectedEvents}
+        metadata={callMetadata}
+        allEvents={signalEvents}
+      />
     </div>
   );
 }
